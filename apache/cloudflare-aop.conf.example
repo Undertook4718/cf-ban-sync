@@ -1,0 +1,30 @@
+# Cloudflare zone-level Authenticated Origin Pulls for Apache
+# -> /etc/apache2/conf-available/cloudflare-aop.conf, then:  sudo a2enconf cloudflare-aop
+#
+# Only connections that present a client certificate signed by YOUR CA (i.e. your
+# own Cloudflare zone) are allowed. Everything else gets 403 - except the LAN
+# exceptions below. Applies to every HTTPS site on this Apache.
+#
+# Follow docs/authenticated-origin-pulls.md - the ORDER of steps matters, or your
+# sites will return 403 until you finish.
+
+# Your CA's PUBLIC certificate (never the .key)
+SSLCACertificateFile /etc/apache2/cloudflare-aop/rootca.crt
+
+# "optional", not "require": "require" would refuse LAN clients during the TLS
+# handshake, before the exceptions below can let them in.
+SSLVerifyClient optional
+SSLVerifyDepth 1
+
+# Refuse requests without a valid client certificate, unless the TCP connection
+# itself comes from a trusted local network. CONN_REMOTE_ADDR is the real peer
+# address and cannot be faked with headers (unlike REMOTE_ADDR after mod_remoteip).
+# Adjust or remove the LAN ranges to match your network.
+<If "%{SSL_CLIENT_VERIFY} != 'SUCCESS' && ! (%{CONN_REMOTE_ADDR} -ipmatch '192.168.0.0/16') && ! (%{CONN_REMOTE_ADDR} -ipmatch '127.0.0.0/8')">
+    Require all denied
+</If>
+
+# Troubleshooting log: uncomment, reload Apache, then
+#   sudo tail -f /var/log/apache2/aop-verify.log
+# Columns: time, connecting IP, verify result (SUCCESS/NONE/FAILED), certificate name, site
+# GlobalLog ${APACHE_LOG_DIR}/aop-verify.log "%t %{c}a %{SSL_CLIENT_VERIFY}x %{SSL_CLIENT_S_DN_CN}x %v"

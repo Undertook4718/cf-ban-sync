@@ -1,0 +1,19 @@
+# Real configuration files hold API tokens and keys - only *.example files belong in git
+*.env
+!*.env.example
+
+# Keys, certificates and CA material
+*.key
+*.pem
+*.crt
+*.csr
+*.srl
+
+# Script state and logs
+state.json
+cloudflare-ips.txt
+*.log
+
+# Python
+__pycache__/
+*.pyc

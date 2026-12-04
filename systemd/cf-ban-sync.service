@@ -1,0 +1,14 @@
+[Unit]
+Description=Sync CrowdSec + fail2ban bans to a Cloudflare IP list
+After=network-online.target crowdsec.service fail2ban.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/cf-ban-sync.env
+ExecStart=/usr/local/bin/cf-ban-sync.py
+StateDirectory=cf-ban-sync
+# Runs as root because fail2ban-client needs root to talk to the fail2ban socket
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
