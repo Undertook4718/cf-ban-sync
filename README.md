@@ -36,7 +36,7 @@ cf-ban-sync is the single writer: it reads both tools, merges the bans, and repl
 | `cf-aop-renew.py` (+ `.env.example`) | Optional. Keeps a zone-level **Authenticated Origin Pulls** client certificate renewed automatically. See [docs/authenticated-origin-pulls.md](docs/authenticated-origin-pulls.md). |
 | `apache/cloudflare-aop.conf.example` | Apache config for Authenticated Origin Pulls, with a LAN exception. |
 
-Every script prints its version on each run, accepts `--version`, and has a changelog at the top of the file.
+Every script prints its version when it runs, accepts `--version`, and has a changelog at the top of the file.
 
 ## Features and safety behaviour
 
@@ -131,6 +131,14 @@ sudo fail2ban-client unban 1.2.3.4
 ```
 
 Tip: `cscli decisions list` only shows the newest 100 alerts by default. Use `--limit 0` when searching for an IP, or delete with `cscli decisions delete --ip <address>`, which removes every decision on that address.
+
+## Logging
+
+`cf-ban-sync.py` runs every minute, so by default (`QUIET=y`, since v1.6) a timer run that changes nothing logs **nothing**. Anything that does happen - a list update, a warning, an error - is logged in full, together with that run's ban counts. Running the script by hand in a terminal always prints everything. Set `QUIET=n` in `/etc/cf-ban-sync.env` to log every run.
+
+```bash
+journalctl -u cf-ban-sync.service --since today -o cat
+```
 
 ## Monitoring with Uptime Kuma (optional)
 

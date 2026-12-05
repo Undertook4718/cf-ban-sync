@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-# cf-ban-sync  VERSION 1.5  (2026-11-26)
+# cf-ban-sync  VERSION 1.6  (2026-12-05)
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Undertook4718
 #
 # Changelog:
+#   1.6  QUIET=y (the default): when run by the timer, runs that change nothing
+#        log nothing; anything that happens (update, warning, error) still logs
+#        in full. Running it by hand in a terminal always shows everything.
+#        Set QUIET=n to log every run like before.
 #   1.5  Optional HEALTHCHECK_URL (Uptime Kuma push monitor): reports up after
 #        every good run, down on errors or after an hour of rate limiting
 #   1.4  Rate-limit warnings show Cloudflare's quota (q=allowed, w=window, t=reset);
@@ -32,7 +36,7 @@ Usage:
   cf-ban-sync.py --version    # print the version
 """
 
-VERSION = "1.5"
+VERSION = "1.6"
 
 import argparse
 import ast
@@ -70,12 +74,41 @@ STATE_FILE = env("STATE_FILE", "/var/lib/cf-ban-sync/state.json")
 WHITELIST = [w.strip() for w in env("WHITELIST", "").split(",") if w.strip()]
 # Uptime Kuma push URL; anything after "?" is ignored. Leave empty to disable.
 HEALTHCHECK_URL = (env("HEALTHCHECK_URL", "") or "").split("?")[0].strip()
+def yes_no(name, default):
+    """Read a y/n setting. Accepts y/yes/true/1 and n/no/false/0 (any case)."""
+    val = (env(name, default) or default).strip().lower()
+    if val in ("y", "yes", "true", "1"):
+        return True
+    if val in ("n", "no", "false", "0"):
+        return False
+    print(f"note: {name}={val!r} isn't y or n - using {default}", flush=True)
+    return default.lower().startswith("y")
+
+
+# y = timer runs that change nothing log nothing (keeps the journal quiet).
+# Has no effect when run by hand in a terminal, or with --dry-run.
+QUIET = yes_no("QUIET", "y")
 HTTP_TIMEOUT = 30
 _health_enabled = False  # switched on in main() only for real sync runs
+_quiet_active = False    # switched on in main() for quiet timer runs
+_log_buffer = []
 
 
 def log(msg):
-    print(msg, flush=True)
+    """In quiet mode, hold messages until we know the run is worth logging."""
+    if _quiet_active:
+        _log_buffer.append(msg)
+    else:
+        print(msg, flush=True)
+
+
+def flush_log():
+    """Something worth logging happened: print what was held, then log normally."""
+    global _quiet_active
+    for m in _log_buffer:
+        print(m, flush=True)
+    _log_buffer.clear()
+    _quiet_active = False
 
 
 def healthcheck(status, msg):
@@ -86,10 +119,12 @@ def healthcheck(status, msg):
     try:
         urllib.request.urlopen(f"{HEALTHCHECK_URL}?{qs}", timeout=10).read()
     except Exception as e:
+        flush_log()
         print(f"note: health check ping failed: {e}", flush=True)
 
 
 def die(msg, code=1):
+    flush_log()
     print(f"ERROR: {msg}", file=sys.stderr, flush=True)
     healthcheck("down", f"ERROR: {msg}")
     sys.exit(code)
@@ -329,14 +364,17 @@ def main():
     ap.add_argument("--show-lists", action="store_true")
     ap.add_argument("--version", action="version", version=f"cf-ban-sync {VERSION}")
     args = ap.parse_args()
+
+    global _health_enabled, _quiet_active
+    _health_enabled = not args.dry_run and not args.show_lists
+    # Quiet only for unattended runs (the systemd timer), never in a terminal
+    _quiet_active = QUIET and _health_enabled and not sys.stdout.isatty()
+
     log(f"cf-ban-sync v{VERSION}")
 
     if args.show_lists:
         show_lists()
         return
-
-    global _health_enabled
-    _health_enabled = not args.dry_run
 
     raw, failures = [], []
     if INCLUDE_CROWDSEC:
@@ -361,6 +399,7 @@ def main():
     items, skipped, truncated = build_items(raw)
     log(f"prepared {len(items)} list items ({skipped} skipped as invalid/private/whitelisted)")
     if truncated:
+        flush_log()
         log(f"WARNING: {truncated} entries dropped to stay under MAX_ITEMS={MAX_ITEMS}")
 
     digest = hashlib.sha256("\n".join(i["ip"] for i in items).encode()).hexdigest()
@@ -376,7 +415,10 @@ def main():
     if digest == state.get("digest") and not stale and not args.force:
         log("no changes - skipping Cloudflare")
         healthcheck("up", f"OK, no changes ({len(items)} items)")
+        _log_buffer.clear()  # quiet mode: a run that changed nothing logs nothing
         return
+
+    flush_log()  # from here on something is happening - log it all
 
     # Back off after a Cloudflare rate limit instead of retrying every minute
     wait = state.get("retry_until", 0) - time.time()
